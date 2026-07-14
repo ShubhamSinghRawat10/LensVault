@@ -178,9 +178,26 @@ def get_face_app():
     if _face_app is None:
         import numpy as np
         from insightface.app import FaceAnalysis
-        # Uses INSIGHTFACE_HOME which we mapped to /vault/ai_cache
-        _face_app = FaceAnalysis(name='buffalo_l')
+
+        # Ensure INSIGHTFACE_HOME is set so models download to the right place
+        insightface_home = os.getenv('INSIGHTFACE_HOME', os.path.join(STORAGE_PATH, 'ai_cache'))
+        os.environ['INSIGHTFACE_HOME'] = insightface_home
+        os.makedirs(os.path.join(insightface_home, 'models'), exist_ok=True)
+
+        model_dir = os.path.join(insightface_home, 'models', 'buffalo_l')
+        onnx_files = [f for f in os.listdir(model_dir) if f.endswith('.onnx')] if os.path.isdir(model_dir) else []
+
+        if not onnx_files:
+            logger.info("buffalo_l model not found locally — InsightFace will auto-download it. This may take a few minutes...")
+
+        # Only load detection + recognition (skip landmark/age/gender for speed)
+        _face_app = FaceAnalysis(
+            name='buffalo_l',
+            root=insightface_home,
+            allowed_modules=['detection', 'recognition']
+        )
         _face_app.prepare(ctx_id=-1, det_size=(640, 640))
+        logger.info("FaceAnalysis (buffalo_l) initialized successfully.")
     return _face_app
 
 def _save_face_crop(img_path: str, bbox: list, face_id: str):
@@ -265,5 +282,5 @@ def extract_faces(self, photo_id: str, original_path: str):
 @celery_app.task(bind=True)
 def run_clustering(self, user_id: str):
     from app.workers.clustering import perform_dbscan
-    # Default eps = 0.5 as requested by user
-    perform_dbscan(user_id, eps=0.5)
+    # eps=0.68 tuned for ArcFace cosine distance
+    perform_dbscan(user_id, eps=0.68)

@@ -7,9 +7,9 @@ export default defineConfig({
     host: '0.0.0.0',
     port: 5173,
     proxy: {
-      // Local dev only: always proxy to the backend Docker container
+      // For Docker: use 'http://backend:8000', for local dev: use 'http://localhost:8000'
       '/api': {
-        target: 'http://backend:8000',
+        target: 'http://localhost:8000',
         changeOrigin: true,
       }
     }

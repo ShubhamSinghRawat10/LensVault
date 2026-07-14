@@ -26,7 +26,6 @@ const UploadZone = ({ onUploadComplete, mode = 'all' }) => {
     : 'Photos and videos';
 
   const Icon = mode === 'videos' ? Video : mode === 'photos' ? Image : UploadCloud;
-
   const onDrop = useCallback(async (acceptedFiles) => {
     let hasSuccess = false;
     for (const file of acceptedFiles) {

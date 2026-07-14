@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import { getThumbnailUrl, getOriginalUrl } from '../services/api';
-import { Heart, Play, Loader } from 'lucide-react';
+import { Heart, Play, Loader, Check } from 'lucide-react';
 
-const PhotoCard = ({ photo, onClick, onFavouriteToggle }) => {
+const PhotoCard = ({ photo, onClick, onFavouriteToggle, isSelected, selectionMode }) => {
   const [imgLoaded, setImgLoaded] = useState(false);
   const [imgError, setImgError] = useState(false);
   const isVideo = photo.mime_type?.startsWith('video/');
@@ -13,7 +13,28 @@ const PhotoCard = ({ photo, onClick, onFavouriteToggle }) => {
   const thumbUrl = getThumbnailUrl(photo.id, 'medium');
 
   return (
-    <div className="photo-card" onClick={() => onClick(photo)}>
+    <div 
+      className="photo-card" 
+      onClick={() => onClick(photo)}
+      style={{
+        border: isSelected ? '3px solid var(--accent-color)' : 'none',
+        transform: isSelected ? 'scale(0.95)' : 'none',
+        transition: 'all 0.2s ease'
+      }}
+    >
+      {/* Selection indication */}
+      {(selectionMode || isSelected) && (
+        <div style={{
+          position: 'absolute', top: '8px', left: '8px', zIndex: 10,
+          width: '24px', height: '24px', borderRadius: '50%',
+          background: isSelected ? 'var(--accent-color)' : 'rgba(0,0,0,0.3)',
+          border: '2px solid white',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          transition: 'all 0.2s ease'
+        }}>
+          {isSelected && <Check size={14} color="white" strokeWidth={3} />}
+        </div>
+      )}
 
       {isVideo ? (
         <>

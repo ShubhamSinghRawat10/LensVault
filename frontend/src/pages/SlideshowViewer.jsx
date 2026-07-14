@@ -7,7 +7,7 @@ import {
 } from '../services/api';
 import {
   Play, Pause, ChevronLeft, ChevronRight, X,
-  Info, Maximize, Minimize, Music, Volume2, VolumeX
+  Info, Maximize, Minimize, Music, Volume2, VolumeX, Clock
 } from 'lucide-react';
 import './SlideshowViewer.css';
 
@@ -61,7 +61,9 @@ const SlideshowViewer = () => {
           setError('This album has no photos.');
         }
       } catch (e) {
-        if (e.response?.status === 404) {
+        if (e.response?.status === 410) {
+          setError('This slideshow link has expired. Please request a new link from the album owner.');
+        } else if (e.response?.status === 404) {
           setError('This slideshow link is invalid or has been revoked.');
         } else {
           setError('Failed to load slideshow. Please try again later.');
@@ -80,7 +82,8 @@ const SlideshowViewer = () => {
     const nextPhoto = photos[nextIdx];
     if (nextPhoto && !nextPhoto.mime_type?.startsWith('video/')) {
       const img = new Image();
-      img.src = getPublicOriginalUrl(nextPhoto.id, token);
+      // Preload the 'large' thumbnail instead of the heavy original
+      img.src = getPublicThumbnailUrl(nextPhoto.id, token, 'large');
       preloadRef.current = img;
     }
   }, [currentIndex, photos, token]);
@@ -300,12 +303,13 @@ const SlideshowViewer = () => {
   }
 
   if (error) {
+    const isExpired = error.includes('expired');
     return (
       <div className="slideshow-error">
         <div className="slideshow-error-icon">
-          <X size={28} color="#ef4444" />
+          {isExpired ? <Clock size={28} color="#f59e0b" /> : <X size={28} color="#ef4444" />}
         </div>
-        <h2>Slideshow Unavailable</h2>
+        <h2>{isExpired ? 'Link Expired' : 'Slideshow Unavailable'}</h2>
         <p>{error}</p>
       </div>
     );
@@ -387,14 +391,30 @@ const SlideshowViewer = () => {
           ) : (
             <img
               key={currentPhoto.id}
-              src={getPublicOriginalUrl(currentPhoto.id, token)}
+              // Load the optimized 'large' thumbnail for the slideshow display
+              src={getPublicThumbnailUrl(currentPhoto.id, token, 'large')}
               alt={currentPhoto.filename || 'Photo'}
               className="slideshow-image"
               draggable={false}
               onLoad={() => setImageLoaded(true)}
+              onClick={(e) => {
+                e.stopPropagation(); // don't trigger background clicks
+                // Download original when clicked
+                const url = getPublicOriginalUrl(currentPhoto.id, token);
+                const a = document.createElement('a');
+                a.href = url;
+                // Add a download attribute to hint the browser
+                a.download = currentPhoto.filename || 'download';
+                a.target = '_blank';
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+              }}
+              title="Click to download full resolution original"
               style={{
                 opacity: imageLoaded ? 1 : 0,
-                transition: 'opacity 0.3s ease'
+                transition: 'opacity 0.3s ease',
+                cursor: 'pointer'
               }}
             />
           )}

@@ -1,14 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getAlbums, createAlbum } from '../services/api';
+import { getAlbums, createAlbum, getAuthenticatedMediaUrl } from '../services/api';
 import { FolderPlus, Folder, Globe } from 'lucide-react';
 
-// Helper: append token to any relative /api/ URL so <img> can authenticate
-const withToken = (url) => {
-  if (!url) return null;
-  const token = localStorage.getItem('token');
-  return `${url}?token=${token}`;
-};
+const withToken = (url) => (url ? getAuthenticatedMediaUrl(url) : null);
 
 const Albums = () => {
   const [albums, setAlbums] = useState([]);

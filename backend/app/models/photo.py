@@ -38,6 +38,7 @@ class Album(Base):
     cover_photo_id = Column(UUID(as_uuid=True), ForeignKey("photos.id"), nullable=True)
     is_public = Column(Boolean, default=False)
     share_token = Column(String(64), nullable=True)
+    share_expires_at = Column(DateTime, nullable=True)
     album_type = Column(String(50), default="normal", nullable=False)
     metadata_json = Column(JSONB, nullable=True)
     created_at = Column(DateTime, default=func.now())

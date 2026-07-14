@@ -2,13 +2,22 @@ import React from 'react';
 import { Virtuoso } from 'react-virtuoso';
 import PhotoCard from './PhotoCard';
 
-const PhotoGrid = ({ photos, onPhotoClick, onFavouriteToggle, groupByMonth = true }) => {
+const PhotoGrid = ({ photos, onPhotoClick, onFavouriteToggle, groupByMonth = true, selectionMode = false, selectedIds = [] }) => {
   if (!photos.length) return null;
 
   if (!groupByMonth) {
     return (
       <div className="grid-layout animate-fade-in">
-        {photos.map(p => <PhotoCard key={p.id} photo={p} onClick={onPhotoClick} onFavouriteToggle={onFavouriteToggle} />)}
+        {photos.map(p => (
+          <PhotoCard 
+            key={p.id} 
+            photo={p} 
+            onClick={onPhotoClick} 
+            onFavouriteToggle={onFavouriteToggle} 
+            isSelected={selectedIds.includes(p.id)}
+            selectionMode={selectionMode}
+          />
+        ))}
       </div>
     );
   }
@@ -36,7 +45,14 @@ const PhotoGrid = ({ photos, onPhotoClick, onFavouriteToggle, groupByMonth = tru
             </div>
             <div className="grid-layout">
               {groupPhotos.map(p => (
-                <PhotoCard key={p.id} photo={p} onClick={onPhotoClick} onFavouriteToggle={onFavouriteToggle} />
+                <PhotoCard 
+                  key={p.id} 
+                  photo={p} 
+                  onClick={onPhotoClick} 
+                  onFavouriteToggle={onFavouriteToggle} 
+                  isSelected={selectedIds.includes(p.id)}
+                  selectionMode={selectionMode}
+                />
               ))}
             </div>
           </div>

@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { getTimeline, toggleFavourite, deletePhoto, getMemories } from '../services/api';
+import { getTimeline, toggleFavourite, deletePhoto, getMemories, quickShare, buildShareableUrl } from '../services/api';
 import PhotoGrid from '../components/PhotoGrid';
 import Lightbox from '../components/Lightbox';
 import { getThumbnailUrl } from '../services/api';
-import { Cake } from 'lucide-react';
+import { Cake, CheckSquare, Share2, Copy, X } from 'lucide-react';
 
 const Timeline = () => {
   const [photos, setPhotos] = useState([]);
@@ -13,6 +13,13 @@ const Timeline = () => {
   const [memories, setMemories] = useState([]);
   const [deleteConfirmId, setDeleteConfirmId] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Selection states
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [shareUrl, setShareUrl] = useState(null);
+  const [isSharing, setIsSharing] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
 
   const fetchPhotos = async (p = 1) => {
     try {
@@ -60,14 +67,95 @@ const Timeline = () => {
     setIsDeleting(false);
   };
 
+  const handlePhotoClick = (photo) => {
+    if (selectionMode) {
+      setSelectedIds(prev => prev.includes(photo.id) ? prev.filter(id => id !== photo.id) : [...prev, photo.id]);
+    } else {
+      setLightboxData(photo);
+    }
+  };
+
+  const toggleSelectionMode = () => {
+    if (selectionMode) {
+      setSelectedIds([]);
+    }
+    setSelectionMode(!selectionMode);
+  };
+
+  const handleQuickShare = async () => {
+    if (selectedIds.length === 0) return;
+    setIsSharing(true);
+    try {
+      const res = await quickShare(selectedIds, null); // never expires for now
+      setShareUrl(await buildShareableUrl(res.data.share_url));
+      setSelectedIds([]);
+      setSelectionMode(false);
+    } catch (e) {
+      console.error(e);
+      alert("Failed to create share link");
+    }
+    setIsSharing(false);
+  };
+
+  const copyShareLink = () => {
+    navigator.clipboard.writeText(shareUrl);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
+
   return (
     <div style={{ paddingBottom: '80px', maxWidth: '1400px', margin: '0 auto' }}>
-      <div className="timeline-header">
+      <div className="timeline-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div>
           <h1 className="timeline-title">Timeline</h1>
           <span className="timeline-count">{photos.length} photos</span>
         </div>
+        {photos.length > 0 && (
+          <button 
+            onClick={toggleSelectionMode} 
+            className={`btn-secondary ${selectionMode ? 'active' : ''}`}
+            style={{ background: selectionMode ? 'var(--accent-light)' : undefined, color: selectionMode ? 'var(--accent-color)' : undefined, borderColor: selectionMode ? 'var(--accent-color)' : undefined }}
+          >
+            <CheckSquare size={16} />
+            {selectionMode ? 'Cancel Selection' : 'Select'}
+          </button>
+        )}
       </div>
+
+      {/* Floating Action Bar */}
+      {selectionMode && selectedIds.length > 0 && (
+        <div style={{ position: 'fixed', bottom: '24px', left: '50%', transform: 'translateX(-50%)', background: 'var(--bg-surface)', border: '1px solid var(--accent-color)', borderRadius: '16px', padding: '12px 24px', boxShadow: '0 8px 32px rgba(0,0,0,0.2)', display: 'flex', alignItems: 'center', gap: '20px', zIndex: 100 }} className="animate-fade-in">
+          <span style={{ fontWeight: 600, color: 'var(--accent-color)' }}>{selectedIds.length} Selected</span>
+          <button onClick={handleQuickShare} disabled={isSharing} className="btn-primary" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Share2 size={16} />
+            {isSharing ? 'Generating...' : 'Quick Share'}
+          </button>
+        </div>
+      )}
+
+      {/* Share Link Modal */}
+      {shareUrl && (
+        <div className="lightbox-overlay" style={{ alignItems: 'center', justifyContent: 'center', zIndex: 110 }}>
+          <div className="glass-panel" style={{ padding: '30px', maxWidth: '500px', width: '100%' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Share2 size={20} color="var(--accent-color)" /> Local Network Share Link
+              </h2>
+              <button onClick={() => setShareUrl(null)} style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}><X size={20} /></button>
+            </div>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '20px', fontSize: '0.9rem' }}>Anyone connected to your local network (Wi-Fi) can view your selected photos via this link.</p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--bg-secondary)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '12px 16px', marginBottom: '20px' }}>
+              <div style={{ flex: 1, fontFamily: 'monospace', fontSize: '0.85rem', color: 'var(--text-primary)', wordBreak: 'break-all' }}>
+                {shareUrl}
+              </div>
+            </div>
+            <button onClick={copyShareLink} className="btn-primary" style={{ width: '100%', justifyContent: 'center' }}>
+              <Copy size={16} />
+              {copiedLink ? 'Copied to clipboard!' : 'Copy Link'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* This Day / Memories Strip */}
       {memories.length > 0 && (
@@ -114,7 +202,13 @@ const Timeline = () => {
           <p style={{ color: 'var(--text-secondary)', marginBottom: '30px' }}>Use the Upload button in the top bar to add your first photos.</p>
         </div>
       ) : (
-        <PhotoGrid photos={photos} onPhotoClick={setLightboxData} onFavouriteToggle={handleFav} />
+        <PhotoGrid 
+          photos={photos} 
+          onPhotoClick={handlePhotoClick} 
+          onFavouriteToggle={handleFav} 
+          selectionMode={selectionMode}
+          selectedIds={selectedIds}
+        />
       )}
 
       {hasMore && photos.length > 0 && (

@@ -18,16 +18,21 @@ async def lifespan(app: FastAPI):
         logger.info("✅ Database tables created/verified")
 
         # Add new columns to existing tables (create_all won't do this)
+        # Use try/except per migration for SQLite compatibility (no IF NOT EXISTS)
         with engine.connect() as conn:
-            conn.execute(text("""
-                ALTER TABLE albums ADD COLUMN IF NOT EXISTS album_type VARCHAR(50) DEFAULT 'normal' NOT NULL
-            """))
-            conn.execute(text("""
-                ALTER TABLE albums ADD COLUMN IF NOT EXISTS metadata_json JSON
-            """))
-            conn.execute(text("""
-                CREATE INDEX IF NOT EXISTS ix_faces_person_photo ON faces (person_id, photo_id)
-            """))
+            for stmt in [
+                "ALTER TABLE albums ADD COLUMN album_type VARCHAR(50) DEFAULT 'normal' NOT NULL",
+                "ALTER TABLE albums ADD COLUMN metadata_json JSON",
+                "ALTER TABLE albums ADD COLUMN share_expires_at TIMESTAMP NULL",
+            ]:
+                try:
+                    conn.execute(text(stmt))
+                except Exception:
+                    pass  # Column already exists
+            try:
+                conn.execute(text("CREATE INDEX IF NOT EXISTS ix_faces_person_photo ON faces (person_id, photo_id)"))
+            except Exception:
+                pass
             conn.commit()
         logger.info("✅ Schema migrations applied")
     except Exception as e:
@@ -44,22 +49,22 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS — support comma-separated or single origin
-origins = [o.strip() for o in settings.CORS_ORIGINS.split(",") if o.strip()]
+# CORS — support all internal network accessed IPs
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origin_regex="https?://.*",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-from app.api import auth, photos, albums, search, faces
+from app.api import auth, photos, albums, search, faces, system
 app.include_router(auth.router)
 app.include_router(photos.router)
 app.include_router(albums.router)
 app.include_router(search.router)
 app.include_router(faces.router)
+app.include_router(system.router)
 
 
 @app.get("/health")

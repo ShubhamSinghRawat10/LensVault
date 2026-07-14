@@ -7,12 +7,18 @@ from app.models.user import User
 
 logger = logging.getLogger(__name__)
 
-def perform_dbscan(user_id: str, eps: float = 0.5):
-    """Run DBSCAN clustering on user's faces."""
+def perform_dbscan(user_id: str, eps: float = 0.68):
+    """Run DBSCAN clustering on user's faces.
+    
+    eps=0.68 is tuned for InsightFace ArcFace (buffalo_l) cosine distances:
+      - Same person: typically 0.15–0.45
+      - Different people: typically 0.55–1.0+
+    """
     db = SessionLocal()
     try:
         faces = db.query(Face).filter(Face.user_id == user_id).all()
         if len(faces) < 2:
+            logger.info(f"Clustering skipped for user {user_id}: only {len(faces)} faces")
             return
 
         embeddings = []
@@ -26,6 +32,11 @@ def perform_dbscan(user_id: str, eps: float = 0.5):
             existing_person_ids.append(f.person_id)
 
         X = np.array(embeddings)
+
+        # L2-normalize embeddings — critical for cosine distance to work correctly
+        norms = np.linalg.norm(X, axis=1, keepdims=True)
+        norms[norms == 0] = 1  # avoid division by zero
+        X = X / norms
 
         dbscan = DBSCAN(eps=eps, min_samples=2, metric='cosine')
         labels = dbscan.fit_predict(X)
@@ -65,10 +76,16 @@ def perform_dbscan(user_id: str, eps: float = 0.5):
 
         db.commit()
         num_clusters = len(set(labels)) - (1 if -1 in labels else 0)
-        logger.info(f"Clustering complete for user {user_id}. Found {num_clusters} clusters among {len(faces)} faces.")
+        noise_count = int(np.sum(labels == -1))
+        logger.info(
+            f"Clustering complete for user {user_id}. "
+            f"Found {num_clusters} clusters among {len(faces)} faces "
+            f"({noise_count} unmatched/noise faces)."
+        )
 
     except Exception as e:
         logger.exception("Clustering failed")
         db.rollback()
     finally:
         db.close()
+

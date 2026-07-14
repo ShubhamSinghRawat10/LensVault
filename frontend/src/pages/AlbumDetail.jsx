@@ -1,9 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { getAlbum, removePhotoFromAlbum, toggleFavourite, deleteAlbum, getTimeline, addPhotosToAlbum, shareAlbum, generateSlideshowLink, revokeSlideshowLink, getThumbnailUrl } from '../services/api';
+import { getAlbum, removePhotoFromAlbum, toggleFavourite, deleteAlbum, getTimeline, addPhotosToAlbum, shareAlbum, generateSlideshowLink, revokeSlideshowLink, getThumbnailUrl, buildShareableUrl } from '../services/api';
 import Lightbox from '../components/Lightbox';
 import PhotoGrid from '../components/PhotoGrid';
-import { Plus, Trash2, FolderOpen, ShieldAlert, Check, Share2, Copy, X, Globe, Lock, Presentation, ExternalLink, RefreshCw, Unlink } from 'lucide-react';
+import { Plus, Trash2, FolderOpen, ShieldAlert, Check, Share2, Copy, X, Globe, Lock, Presentation, ExternalLink, RefreshCw, Unlink, Clock } from 'lucide-react';
 
 const AlbumDetail = () => {
   const { id } = useParams();
@@ -25,6 +25,24 @@ const AlbumDetail = () => {
   const [slideshowInfo, setSlideshowInfo] = useState(null);
   const [slideshowCopied, setSlideshowCopied] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
+  const [expiryMinutes, setExpiryMinutes] = useState(1440); // default 24 hours
+
+  const EXPIRY_OPTIONS = [
+    { label: '5 Minutes', value: 5 },
+    { label: '15 Minutes', value: 15 },
+    { label: '30 Minutes', value: 30 },
+    { label: '1 Hour', value: 60 },
+    { label: '6 Hours', value: 360 },
+    { label: '24 Hours', value: 1440 },
+    { label: '7 Days', value: 10080 },
+    { label: '30 Days', value: 43200 },
+    { label: 'Never Expires', value: null },
+  ];
+
+  const attachShareLink = async (payload) => ({
+    ...payload,
+    share_link: payload?.share_url ? await buildShareableUrl(payload.share_url) : null
+  });
 
   useEffect(() => { fetchAlbum(); }, [id]);
 
@@ -78,14 +96,14 @@ const AlbumDetail = () => {
   const handleShare = async () => {
     try {
       const res = await shareAlbum(id);
-      setShareInfo(res.data);
+      setShareInfo(await attachShareLink(res.data));
       setAlbum(prev => ({ ...prev, is_public: res.data.is_public, share_token: res.data.share_token }));
     } catch (e) { console.error(e); }
   };
 
   const copyShareLink = () => {
-    const url = `${window.location.origin}${shareInfo?.share_url}`;
-    navigator.clipboard.writeText(url);
+    if (!shareInfo?.share_link) return;
+    navigator.clipboard.writeText(shareInfo.share_link);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -93,8 +111,8 @@ const AlbumDetail = () => {
   const handleGenerateSlideshow = async () => {
     setIsGenerating(true);
     try {
-      const res = await generateSlideshowLink(id);
-      setSlideshowInfo(res.data);
+      const res = await generateSlideshowLink(id, expiryMinutes);
+      setSlideshowInfo(await attachShareLink(res.data));
       setAlbum(prev => ({ ...prev, is_public: res.data.is_public, share_token: res.data.share_token }));
     } catch (e) { console.error(e); }
     setIsGenerating(false);
@@ -109,8 +127,8 @@ const AlbumDetail = () => {
   };
 
   const copySlideshowLink = () => {
-    const url = `${window.location.origin}${slideshowInfo?.share_url}`;
-    navigator.clipboard.writeText(url);
+    if (!slideshowInfo?.share_link) return;
+    navigator.clipboard.writeText(slideshowInfo.share_link);
     setSlideshowCopied(true);
     setTimeout(() => setSlideshowCopied(false), 2000);
   };
@@ -127,11 +145,23 @@ const AlbumDetail = () => {
           {album.description && <p style={{ color: 'var(--text-secondary)', marginBottom: '10px' }}>{album.description}</p>}
           <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{album.photos.length} photos</span>
         </div>
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
           <button onClick={openAddModal} className="btn-primary"><Plus size={16} /> Add Photos</button>
-          <button onClick={handleGenerateSlideshow} disabled={isGenerating || album.photos.length === 0} className="btn-secondary" style={{ color: album.share_token ? 'var(--accent-color)' : 'var(--text-primary)', borderColor: album.share_token ? 'var(--accent-color)' : undefined, background: album.share_token ? 'var(--accent-light)' : undefined }}>
-            <Presentation size={16} /> {isGenerating ? 'Generating...' : album.share_token ? 'Slideshow Link' : 'Generate Slideshow Link'}
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <select
+              value={expiryMinutes === null ? 'null' : expiryMinutes}
+              onChange={(e) => setExpiryMinutes(e.target.value === 'null' ? null : Number(e.target.value))}
+              style={{ background: 'var(--bg-secondary)', color: 'var(--text-primary)', border: '1px solid var(--border-color)', borderRadius: '10px', padding: '8px 12px', fontSize: '0.8rem', fontWeight: 500, cursor: 'pointer', outline: 'none' }}
+              title="Link expiry duration"
+            >
+              {EXPIRY_OPTIONS.map(opt => (
+                <option key={String(opt.value)} value={opt.value === null ? 'null' : opt.value}>{opt.label}</option>
+              ))}
+            </select>
+            <button onClick={handleGenerateSlideshow} disabled={isGenerating || album.photos.length === 0} className="btn-secondary" style={{ color: album.share_token ? 'var(--accent-color)' : 'var(--text-primary)', borderColor: album.share_token ? 'var(--accent-color)' : undefined, background: album.share_token ? 'var(--accent-light)' : undefined }}>
+              <Presentation size={16} /> {isGenerating ? 'Generating...' : album.share_token ? 'Regenerate Link' : 'Generate Slideshow Link'}
+            </button>
+          </div>
           <button onClick={handleShare} className="btn-secondary" style={{ color: album.is_public ? 'var(--accent-color)' : 'var(--text-primary)' }}>
             {album.is_public ? <><Globe size={16} /> Shared</> : <><Share2 size={16} /> Share</>}
           </button>
@@ -148,14 +178,24 @@ const AlbumDetail = () => {
             </div>
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: '0.88rem', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '2px' }}>Slideshow Link Ready</div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontFamily: 'monospace', wordBreak: 'break-all' }}>{window.location.origin}{slideshowInfo.share_url}</div>
+              <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', fontFamily: 'monospace', wordBreak: 'break-all' }}>{slideshowInfo.share_link}</div>
+              {slideshowInfo.expires_at ? (
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Clock size={12} />
+                  Expires: {new Date(slideshowInfo.expires_at + 'Z').toLocaleString()}
+                </div>
+              ) : (
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                  <Clock size={12} /> Never expires
+                </div>
+              )}
             </div>
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button onClick={copySlideshowLink} style={{ background: 'var(--accent-color)', color: 'white', border: 'none', borderRadius: '8px', padding: '7px 14px', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '5px', transition: 'all 0.2s ease' }}>
               <Copy size={12} />{slideshowCopied ? 'Copied!' : 'Copy Link'}
             </button>
-            <a href={slideshowInfo.share_url} target="_blank" rel="noreferrer" style={{ background: 'rgba(59,130,246,0.1)', color: 'var(--accent-color)', border: '1px solid rgba(59,130,246,0.2)', borderRadius: '8px', padding: '7px 14px', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '5px', textDecoration: 'none', transition: 'all 0.2s ease' }}>
+            <a href={slideshowInfo.share_link} target="_blank" rel="noreferrer" style={{ background: 'rgba(59,130,246,0.1)', color: 'var(--accent-color)', border: '1px solid rgba(59,130,246,0.2)', borderRadius: '8px', padding: '7px 14px', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '5px', textDecoration: 'none', transition: 'all 0.2s ease' }}>
               <ExternalLink size={12} />Open Slideshow
             </a>
             <button onClick={handleGenerateSlideshow} style={{ background: 'rgba(59,130,246,0.06)', color: 'var(--text-secondary)', border: '1px solid var(--border-color)', borderRadius: '8px', padding: '7px 14px', cursor: 'pointer', fontSize: '0.78rem', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '5px', transition: 'all 0.2s ease' }}>
@@ -172,7 +212,7 @@ const AlbumDetail = () => {
       {shareInfo?.share_url && (
         <div style={{ background: 'var(--accent-light)', border: '1px solid var(--accent-color)', borderRadius: '12px', padding: '14px 18px', marginBottom: '24px', display: 'flex', alignItems: 'center', gap: '12px' }}>
           <Globe size={16} color="var(--accent-color)" style={{ flexShrink: 0 }} />
-          <span style={{ flex: 1, fontSize: '0.85rem', color: 'var(--accent-color)', fontWeight: 500 }}>{window.location.origin}{shareInfo.share_url}</span>
+          <span style={{ flex: 1, fontSize: '0.85rem', color: 'var(--accent-color)', fontWeight: 500 }}>{shareInfo.share_link}</span>
           <button onClick={copyShareLink} style={{ background: 'var(--accent-color)', color: 'white', border: 'none', borderRadius: '8px', padding: '6px 12px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '5px' }}>
             <Copy size={12} />{copied ? 'Copied!' : 'Copy'}
           </button>

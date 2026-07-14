@@ -1,9 +1,10 @@
 import secrets
+from datetime import datetime, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 from sqlalchemy import func, distinct
 from pydantic import BaseModel
-from typing import List
+from typing import List, Optional
 
 from app.database import get_db
 from app.models.user import User
@@ -18,6 +19,9 @@ router = APIRouter(prefix="/api/albums", tags=["albums"])
 class MultiPersonAlbumRequest(BaseModel):
     person_ids: List[str]
     album_name: str
+
+class SlideshowShareRequest(BaseModel):
+    expires_in_minutes: Optional[int] = None
 
 @router.get("/")
 def get_albums(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -145,7 +149,7 @@ def share_album(album_id: str, db: Session = Depends(get_db), current_user: User
     }
 
 @router.post("/{album_id}/slideshow-share")
-def generate_slideshow_link(album_id: str, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+def generate_slideshow_link(album_id: str, body: SlideshowShareRequest = SlideshowShareRequest(), db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     """Generate or regenerate a slideshow share token for an album."""
     album = db.query(Album).filter(Album.id == album_id, Album.user_id == current_user.id).first()
     if not album: raise HTTPException(status_code=404, detail="Album not found")
@@ -153,13 +157,21 @@ def generate_slideshow_link(album_id: str, db: Session = Depends(get_db), curren
     # Always generate a fresh token (regenerate)
     album.is_public = True
     album.share_token = secrets.token_urlsafe(32)
+    
+    # Set expiry if provided
+    if body.expires_in_minutes is not None and body.expires_in_minutes > 0:
+        album.share_expires_at = datetime.utcnow() + timedelta(minutes=body.expires_in_minutes)
+    else:
+        album.share_expires_at = None  # Never expires
+    
     db.commit()
     db.refresh(album)
     
     return {
         "is_public": album.is_public,
         "share_token": album.share_token,
-        "share_url": f"/share/album/{album.share_token}"
+        "share_url": f"/share/album/{album.share_token}",
+        "expires_at": album.share_expires_at.isoformat() if album.share_expires_at else None
     }
 
 @router.delete("/{album_id}/slideshow-share")
@@ -170,6 +182,7 @@ def revoke_slideshow_link(album_id: str, db: Session = Depends(get_db), current_
     
     album.is_public = False
     album.share_token = None
+    album.share_expires_at = None
     db.commit()
     db.refresh(album)
     
@@ -181,6 +194,15 @@ def get_shared_album(token: str, db: Session = Depends(get_db)):
     album = db.query(Album).filter(Album.share_token == token, Album.is_public == True).first()
     if not album: raise HTTPException(status_code=404, detail="Share link not found or revoked")
     
+    # Check if the link has expired
+    if album.share_expires_at and datetime.utcnow() > album.share_expires_at:
+        # Auto-revoke expired links
+        album.is_public = False
+        album.share_token = None
+        album.share_expires_at = None
+        db.commit()
+        raise HTTPException(status_code=410, detail="This share link has expired")
+    
     photo_links = db.query(AlbumPhoto).filter(AlbumPhoto.album_id == album.id).order_by(AlbumPhoto.sort_order).all()
     photo_ids = [pl.photo_id for pl in photo_links]
     photos = db.query(Photo).filter(Photo.id.in_(photo_ids)).all()
@@ -190,7 +212,8 @@ def get_shared_album(token: str, db: Session = Depends(get_db)):
     return {
         "album": {"id": album.id, "name": album.name, "description": album.description},
         "photos": [enrich_photo_response(p) for p in ordered_photos],
-        "total": len(ordered_photos)
+        "total": len(ordered_photos),
+        "expires_at": album.share_expires_at.isoformat() if album.share_expires_at else None
     }
 
 
@@ -250,3 +273,56 @@ def create_multi_person_album(
     db.refresh(new_album)
 
     return {"album_id": new_album.id, "photo_count": len(photo_ids)}
+
+class QuickShareRequest(BaseModel):
+    photo_ids: List[str]
+    expires_in_minutes: Optional[int] = None
+
+@router.post("/quick-share")
+def create_quick_share(data: QuickShareRequest, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Create a temporary album, add arbitrary photos, and generate a slideshow share token in one action."""
+    if not data.photo_ids:
+        raise HTTPException(status_code=400, detail="No photos selected for sharing")
+        
+    # Verify all photos belong to the user
+    photos = db.query(Photo).filter(Photo.id.in_(data.photo_ids), Photo.user_id == current_user.id).all()
+    if len(photos) != len(data.photo_ids):
+        raise HTTPException(status_code=400, detail="Some photos not found or access denied")
+        
+    # Create invisible album
+    now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+    album_name = f"Shared Collection ({now_str})"
+    
+    new_album = Album(
+        user_id=current_user.id,
+        name=album_name,
+        album_type="shared_link"
+    )
+    db.add(new_album)
+    db.flush()
+    
+    # Add photos
+    for i, pid in enumerate(data.photo_ids):
+        db.add(AlbumPhoto(album_id=new_album.id, photo_id=pid, sort_order=i))
+        
+    if data.photo_ids:
+        new_album.cover_photo_id = data.photo_ids[0]
+        
+    # Generate token
+    new_album.is_public = True
+    new_album.share_token = secrets.token_urlsafe(32)
+    
+    # Expiry
+    if data.expires_in_minutes and data.expires_in_minutes > 0:
+        new_album.share_expires_at = datetime.utcnow() + timedelta(minutes=data.expires_in_minutes)
+    
+    db.commit()
+    db.refresh(new_album)
+    
+    return {
+        "album_id": new_album.id,
+        "is_public": new_album.is_public,
+        "share_token": new_album.share_token,
+        "share_url": f"/share/album/{new_album.share_token}",
+        "expires_at": new_album.share_expires_at.isoformat() if new_album.share_expires_at else None
+    }

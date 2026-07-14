@@ -283,23 +283,47 @@ def delete_photo(photo_id: str, db: Session = Depends(get_db), current_user: Use
 
 def _validate_public_photo_access(photo_id: str, share_token: str, db: Session):
     """Validate that the photo belongs to a publicly shared album matching the token."""
+    import logging
+    logger = logging.getLogger("api.photos")
+    
     album = db.query(Album).filter(
         Album.share_token == share_token,
         Album.is_public == True
     ).first()
+    
     if not album:
+        logger.error(f"DEBUG PUBLIC PHOTO: Album not found for token {share_token}")
         raise HTTPException(status_code=404, detail="Share link not found or revoked")
+
+    # Check if the link has expired
+    if album.share_expires_at and datetime.utcnow() > album.share_expires_at:
+        # Auto-revoke expired links
+        album.is_public = False
+        album.share_token = None
+        album.share_expires_at = None
+        db.commit()
+        raise HTTPException(status_code=410, detail="This share link has expired")
+
+    import uuid
+    try:
+        photo_uuid = uuid.UUID(photo_id)
+    except ValueError:
+        logger.error(f"DEBUG PUBLIC PHOTO: Invalid UUID format {photo_id}")
+        raise HTTPException(status_code=400, detail="Invalid photo ID")
 
     # Verify photo is in this album
     link = db.query(AlbumPhoto).filter(
         AlbumPhoto.album_id == album.id,
-        AlbumPhoto.photo_id == photo_id
+        AlbumPhoto.photo_id == photo_uuid
     ).first()
+    
     if not link:
+        logger.error(f"DEBUG PUBLIC PHOTO: Link not found for album {album.id} and photo {photo_uuid}")
         raise HTTPException(status_code=404, detail="Photo not found in shared album")
 
-    photo = db.query(Photo).filter(Photo.id == photo_id).first()
+    photo = db.query(Photo).filter(Photo.id == photo_uuid).first()
     if not photo:
+        logger.error(f"DEBUG PUBLIC PHOTO: Photo {photo_id} not found entirely")
         raise HTTPException(status_code=404, detail="Photo not found")
 
     return photo
